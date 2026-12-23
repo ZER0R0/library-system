@@ -1,0 +1,94 @@
+services:
+  gateway:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - readers
+      - loans
+      - notify
+    networks:
+      - frontend
+      - backend
+    restart: on-failure
+
+  readers:
+    build: ./readers-service
+    image: ${DOCKERHUB_USER}/library-readers:1.0
+    environment:
+      - DB_URL=jdbc:postgresql://db:5432/app
+      - DB_USER=postgres
+      - DB_PASSWORD=${DB_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+    restart: on-failure
+
+  loans:
+    build: ./loans-service
+    image: ${DOCKERHUB_USER}/library-loans:1.0
+    environment:
+      - DB_URL=jdbc:postgresql://db:5432/app
+      - DB_USER=postgres
+      - DB_PASSWORD=${DB_PASSWORD}
+      - REDIS_HOST=redis
+      - PEOPLE_URL=http://readers:8080
+      - NOTIFY_URL=http://notify:8080
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      readers:
+        condition: service_started
+      notify:
+        condition: service_started
+    networks:
+      - backend
+    restart: on-failure
+
+  notify:
+    build: ./notify-service
+    image: ${DOCKERHUB_USER}/library-notify:1.0
+    networks:
+      - backend
+    restart: on-failure
+
+  db:
+    image: postgres:16
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_DB=app
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend
+
+networks:
+  frontend:
+  backend:
+    internal: true
+
+volumes:
+  db_data:
